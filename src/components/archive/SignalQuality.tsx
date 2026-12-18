@@ -1,6 +1,10 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
+import { createArchiveBindings } from "./sdk/archive-react.js";
+import { segmentSignal } from "./sdk/segmented-signal.js";
+
+const { SignalReadout } = createArchiveBindings(React);
 
 interface SignalQualityProps {
   /** 0–100. */
@@ -10,17 +14,14 @@ interface SignalQualityProps {
   onComplete?: () => void;
 }
 
-/**
- * A recovered-signal meter: ████████░░ 87%. The bar fills segment by segment,
- * like a measurement settling, then reveals the percentage. Reusable.
- */
+/** Preserve the archive's authored segment-by-segment recovery and typography. */
 export default function SignalQuality({
   value,
   segments = 10,
   className = "",
   onComplete,
 }: SignalQualityProps) {
-  const target = Math.min(segments, Math.floor((value / 100) * segments));
+  const { target } = segmentSignal({ value, segments });
   const [filled, setFilled] = useState(0);
 
   const onCompleteRef = useRef(onComplete);
@@ -30,22 +31,30 @@ export default function SignalQuality({
   const doneRef = useRef(false);
 
   useEffect(() => {
+    const reduced = window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     if (filled >= target) {
       if (doneRef.current) return;
-      doneRef.current = true;
-      const timer = setTimeout(() => onCompleteRef.current?.(), 250);
-      return () => clearTimeout(timer);
+      const timer = window.setTimeout(() => {
+        if (doneRef.current) return;
+        doneRef.current = true;
+        onCompleteRef.current?.();
+      }, reduced ? 0 : 250);
+      return () => window.clearTimeout(timer);
     }
-    const timer = setTimeout(() => setFilled((prev) => prev + 1), 95);
-    return () => clearTimeout(timer);
+    const timer = window.setTimeout(
+      () => setFilled((previous) => reduced ? target : Math.min(target, previous + 1)),
+      reduced ? 0 : 95,
+    );
+    return () => window.clearTimeout(timer);
   }, [filled, target]);
 
-  const bar = "█".repeat(filled) + "░".repeat(Math.max(0, segments - filled));
-
   return (
-    <p className={className}>
-      <span className="whitespace-pre">{bar}</span>
-      <span className="ml-3">{filled >= target ? `${value}%` : " "}</span>
-    </p>
+    <SignalReadout
+      value={value}
+      segments={segments}
+      filled={filled}
+      className={className}
+      label="Signal quality"
+    />
   );
 }

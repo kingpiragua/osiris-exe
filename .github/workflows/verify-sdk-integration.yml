@@ -1,0 +1,48 @@
+name: Verify archive SDK integration
+on:
+  push:
+    branches: [sdk-v0.2-archive-integration]
+  pull_request:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Review installed Next.js client component guide
+        run: |
+          find node_modules/next/dist/docs -type f -iname '*use-client*' -print | head -5
+      - run: npm run build
+      - name: Lint changed archive components
+        run: npx eslint src/components/archive/SignalQuality.tsx src/components/archive/sdk/archive-react.js src/components/archive/sdk/segmented-signal.js
+      - name: Verify static archive export
+        run: test -f out/archive/001/index.html
+      - name: Install isolated browser smoke test
+        run: |
+          npm install --prefix "$RUNNER_TEMP/osiris-browser" --ignore-scripts --no-audit --no-fund playwright@1.66.1
+          "$RUNNER_TEMP/osiris-browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Exercise recovered memory in Chromium
+        run: |
+          mkdir -p "$RUNNER_TEMP/osiris-static"
+          ln -s "$PWD/out" "$RUNNER_TEMP/osiris-static/osiris-exe"
+          python3 -m http.server 4174 --bind 127.0.0.1 --directory "$RUNNER_TEMP/osiris-static" &
+          server=$!
+          trap 'kill "$server"' EXIT
+          for attempt in $(seq 1 20); do
+            if curl --fail --silent http://127.0.0.1:4174/osiris-exe/archive/001/ > /dev/null; then break; fi
+            sleep 1
+          done
+          PLAYWRIGHT_MODULE="$RUNNER_TEMP/osiris-browser/node_modules/playwright" node .github/scripts/verify-archive-readout.cjs
+      - name: Save archive proof
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: archive-readout-proof
+          path: archive-readout-proof.png
